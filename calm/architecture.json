@@ -1,0 +1,875 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/calm.json",
+  "metadata": {
+    "name": "Image annotation on Google Cloud (Cloud Functions + Vision AI)",
+    "description": "CALM model of the architecture deployed by infra/ in this repository.",
+    "source": "https://github.com/somloksolutions/terraform-ml-image-annotation-gcf",
+    "control-catalog": "FINOS Common Cloud Controls v2025.10"
+  },
+  "nodes": [
+    {
+      "unique-id": "end-user",
+      "node-type": "actor",
+      "name": "End user",
+      "description": "Person who selects or uploads an image in the web app and views the Vision AI annotations."
+    },
+    {
+      "unique-id": "image-producer",
+      "node-type": "actor",
+      "name": "Image producer",
+      "description": "Person or upstream system that drops image files into the input bucket for batch annotation."
+    },
+    {
+      "unique-id": "gcp-project",
+      "node-type": "system",
+      "name": "Google Cloud project",
+      "description": "The Google Cloud project and region (var.project_id, var.region, default us-west4) the Terraform in infra/ deploys into.",
+      "controls": {
+        "deployment-region": {
+          "description": "All resources are deployed to one configured region.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN06.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN06",
+                "name": "Restrict Deployments to Trust Perimeter",
+                "description": "FINOS CCC CCC.Core.CN06: Restrict Deployments to Trust Perimeter. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Buckets, functions and the Eventarc trigger all use var.region (gcf_location); no multi-region resources are created.",
+                "evidence": [
+                  "infra/variables.tf",
+                  "infra/modules/storage/main.tf",
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "web-frontend",
+      "node-type": "webclient",
+      "name": "Image annotation web app",
+      "description": "React + Vite single page app (src/frontend), built into an nginx container and deployed to Cloud Run. Calls the annotate-http function directly from the browser.",
+      "interfaces": [
+        {
+          "unique-id": "web-ui",
+          "protocol": "HTTPS",
+          "port": 8080
+        }
+      ]
+    },
+    {
+      "unique-id": "annotate-http",
+      "node-type": "service",
+      "name": "annotate-http Cloud Function",
+      "description": "Cloud Functions 2nd gen (python311, entry point annotate_http). REST API: /annotate runs Vision annotation on an uploaded image, an image URL or a GCS object; /bucket lists images and annotations in the buckets.",
+      "interfaces": [
+        {
+          "unique-id": "annotate-endpoint",
+          "protocol": "HTTPS",
+          "path": "/annotate"
+        },
+        {
+          "unique-id": "bucket-endpoint",
+          "protocol": "HTTPS",
+          "path": "/bucket"
+        }
+      ],
+      "controls": {
+        "network-exposure": {
+          "description": "Limit who can reach and invoke the public annotation API.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN01.requirement.json",
+              "config": {
+                "control-id": "CCC.SvlsComp.CN01",
+                "name": "Enforce Use of Private Endpoints for Serverless Function",
+                "description": "FINOS CCC CCC.SvlsComp.CN01: Enforce Use of Private Endpoints for Serverless Function. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/compute/serverless-computing/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "configurable",
+                "implementation": "Ingress comes from var.gcf_http_ingress_type_index. The default 0 is ALLOW_ALL; 1 (ALLOW_INTERNAL_ONLY) or 2 (ALLOW_INTERNAL_AND_GCLB) is recommended for production.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "infra/modules/cloudfunctions/variables.tf",
+                  "infra/variables.tf"
+                ]
+              }
+            },
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN05.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN05",
+                "name": "Prevent Access from Untrusted Entities",
+                "description": "FINOS CCC CCC.Core.CN05: Prevent Access from Untrusted Entities. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "configurable",
+                "implementation": "When var.gcf_require_http_authentication is false (the default) roles/run.invoker is granted to allUsers. Setting it to true removes the binding so callers need IAM.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "infra/modules/cloudfunctions/variables.tf",
+                  "infra/variables.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "rate-limits": {
+          "description": "Bound invocation volume and cost.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.SvlsComp.CN02",
+                "name": "Implement Function Invocation Rate Limits",
+                "description": "FINOS CCC CCC.SvlsComp.CN02: Implement Function Invocation Rate Limits. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/compute/serverless-computing/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "max_instance_count = var.gcf_max_instance_count (default 10) and timeout_seconds cap concurrency, but there is no per-caller rate limit.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "infra/variables.tf"
+                ]
+              }
+            },
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN15.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN15",
+                "name": "Enforce Transaction Rate Limits",
+                "description": "FINOS CCC CCC.Core.CN15: Enforce Transaction Rate Limits. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "Same instance cap as above; no API Gateway or Cloud Armor rate limiting in front of the function.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "annotate-gcs",
+      "node-type": "service",
+      "name": "annotate_gcs Cloud Function",
+      "description": "Cloud Functions 2nd gen (python310, entry point annotate_gcs) triggered by google.cloud.storage.object.v1.finalized on the input bucket. Annotates the new image and writes <image>.json to the annotations bucket.",
+      "controls": {
+        "network-exposure": {
+          "description": "The event-driven function is not reachable from the internet.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN01.requirement.json",
+              "config": {
+                "control-id": "CCC.SvlsComp.CN01",
+                "name": "Enforce Use of Private Endpoints for Serverless Function",
+                "description": "FINOS CCC CCC.SvlsComp.CN01: Enforce Use of Private Endpoints for Serverless Function. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/compute/serverless-computing/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "ingress_settings = \"ALLOW_INTERNAL_ONLY\"; only the Eventarc trigger invokes it.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "rate-limits": {
+          "description": "Bound invocation volume and cost.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.SvlsComp.CN02",
+                "name": "Implement Function Invocation Rate Limits",
+                "description": "FINOS CCC CCC.SvlsComp.CN02: Implement Function Invocation Rate Limits. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/compute/serverless-computing/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "max_instance_count = var.gcf_max_instance_count (default 10). retry_policy = RETRY_POLICY_RETRY can re-invoke on failure.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "infra/variables.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "eventarc-trigger",
+      "node-type": "service",
+      "name": "Eventarc trigger (Pub/Sub transport)",
+      "description": "Eventarc trigger created by the annotate_gcs function's event_trigger block. The GCS service agent publishes object.finalized events through Pub/Sub; the trigger invokes the function as the gcf-sa service account."
+    },
+    {
+      "unique-id": "vision-api",
+      "node-type": "service",
+      "name": "Cloud Vision API",
+      "description": "Google-managed Vision AI API (vision.googleapis.com) that returns face, label, object, safe-search, image-property and other annotations. Features come from var.gcf_annotation_features."
+    },
+    {
+      "unique-id": "input-bucket",
+      "node-type": "database",
+      "name": "Input images bucket",
+      "description": "Cloud Storage bucket vision-input-<project-number>. Holds images to annotate; new objects trigger annotate_gcs.",
+      "controls": {
+        "encryption-at-rest": {
+          "description": "Objects are encrypted at rest.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN02",
+                "name": "Encrypt Data for Storage",
+                "description": "FINOS CCC CCC.Core.CN02: Encrypt Data for Storage. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Storage encrypts all objects at rest with Google-managed keys. No customer-managed (CMEK) key is configured.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "uniform-access": {
+          "description": "Bucket-level IAM only, no per-object ACLs.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN02",
+                "name": "Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions",
+                "description": "FINOS CCC CCC.ObjStor.CN02: Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "uniform_bucket_level_access = true on every bucket.",
+                "evidence": [
+                  "infra/modules/storage/main.tf",
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "public-access": {
+          "description": "Buckets must not be publicly readable.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN09.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN09",
+                "name": "Block Public Access by Default",
+                "description": "FINOS CCC CCC.ObjStor.CN09: Block Public Access by Default. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "No public IAM bindings are granted on the buckets, but public_access_prevention = \"enforced\" is not set, so it relies on the org policy default.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "versioning": {
+          "description": "Objects can be recovered after overwrite or delete.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN05.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN05",
+                "name": "Enable Versioning for All Objects in the Bucket",
+                "description": "FINOS CCC CCC.ObjStor.CN05: Enable Versioning for All Objects in the Bucket. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "not-implemented",
+                "implementation": "Object versioning is not enabled, and buckets are created with force_destroy = true.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "annotations-bucket",
+      "node-type": "database",
+      "name": "Annotations bucket",
+      "description": "Cloud Storage bucket vision-annotations-<project-number>. Holds the JSON annotation results.",
+      "controls": {
+        "encryption-at-rest": {
+          "description": "Objects are encrypted at rest.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN02",
+                "name": "Encrypt Data for Storage",
+                "description": "FINOS CCC CCC.Core.CN02: Encrypt Data for Storage. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Storage encrypts all objects at rest with Google-managed keys. No customer-managed (CMEK) key is configured.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "uniform-access": {
+          "description": "Bucket-level IAM only, no per-object ACLs.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN02",
+                "name": "Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions",
+                "description": "FINOS CCC CCC.ObjStor.CN02: Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "uniform_bucket_level_access = true on every bucket.",
+                "evidence": [
+                  "infra/modules/storage/main.tf",
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "public-access": {
+          "description": "Buckets must not be publicly readable.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN09.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN09",
+                "name": "Block Public Access by Default",
+                "description": "FINOS CCC CCC.ObjStor.CN09: Block Public Access by Default. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "No public IAM bindings are granted on the buckets, but public_access_prevention = \"enforced\" is not set, so it relies on the org policy default.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "versioning": {
+          "description": "Objects can be recovered after overwrite or delete.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN05.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN05",
+                "name": "Enable Versioning for All Objects in the Bucket",
+                "description": "FINOS CCC CCC.ObjStor.CN05: Enable Versioning for All Objects in the Bucket. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "not-implemented",
+                "implementation": "Object versioning is not enabled, and buckets are created with force_destroy = true.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "code-bucket",
+      "node-type": "database",
+      "name": "Function source bucket",
+      "description": "Cloud Storage bucket vision-code-<project-number>. Holds the zipped src/gcf source that Cloud Build uses to build both functions.",
+      "controls": {
+        "encryption-at-rest": {
+          "description": "Objects are encrypted at rest.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN02",
+                "name": "Encrypt Data for Storage",
+                "description": "FINOS CCC CCC.Core.CN02: Encrypt Data for Storage. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Storage encrypts all objects at rest with Google-managed keys. No customer-managed (CMEK) key is configured.",
+                "evidence": [
+                  "infra/modules/storage/main.tf"
+                ]
+              }
+            }
+          ]
+        },
+        "uniform-access": {
+          "description": "Bucket-level IAM only, no per-object ACLs.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN02.requirement.json",
+              "config": {
+                "control-id": "CCC.ObjStor.CN02",
+                "name": "Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions",
+                "description": "FINOS CCC CCC.ObjStor.CN02: Enforce Bucket-Level-Only Access to Prevent Inconsistent Permissions. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/storage/object/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "uniform_bucket_level_access = true on every bucket.",
+                "evidence": [
+                  "infra/modules/storage/main.tf",
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "gcf-service-account",
+      "node-type": "service-account",
+      "name": "gcf-sa service account",
+      "description": "Dedicated runtime identity for both functions and the Eventarc trigger.",
+      "controls": {
+        "least-privilege": {
+          "description": "The runtime identity has only the access it needs.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.IAM.CN04.requirement.json",
+              "config": {
+                "control-id": "CCC.IAM.CN04",
+                "name": "Restrict Wildcard Usage in IAM Policies",
+                "description": "FINOS CCC CCC.IAM.CN04: Restrict Wildcard Usage in IAM Policies. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/identity/iam/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "Only predefined roles are granted (no wildcard or custom permissions) to a dedicated account instead of the default compute SA, but the roles (including roles/storage.objectAdmin) are granted at project level, so it can read and write every bucket in the project, not only the two solution buckets.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "cloud-logging",
+      "node-type": "service",
+      "name": "Cloud Logging",
+      "description": "Receives function logs (logger name vision-api, level from var.gcf_log_level) and platform request logs.",
+      "controls": {
+        "audit-logging": {
+          "description": "Access to data and configuration changes is logged.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN04.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN04",
+                "name": "Log All Access and Changes",
+                "description": "FINOS CCC CCC.Core.CN04: Log All Access and Changes. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "partial",
+                "implementation": "Admin Activity audit logs are always on and the functions log every request, but Cloud Storage Data Access audit logs are not enabled by the Terraform.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "src/gcf/main.py"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "unique-id": "end-user-uses-web-frontend",
+      "description": "End user opens the web app in a browser.",
+      "relationship-type": {
+        "interacts": {
+          "actor": "end-user",
+          "nodes": [
+            "web-frontend"
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "image-producer-uploads-images",
+      "description": "Image producer uploads images to the input bucket.",
+      "relationship-type": {
+        "interacts": {
+          "actor": "image-producer",
+          "nodes": [
+            "input-bucket"
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "web-frontend-calls-annotate-http",
+      "description": "Browser calls the REST API (/annotate, /bucket). The function answers CORS requests with Access-Control-Allow-Origin: *.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "web-frontend"
+          },
+          "destination": {
+            "node": "annotate-http"
+          }
+        }
+      },
+      "protocol": "HTTPS",
+      "controls": {
+        "encryption-in-transit": {
+          "description": "Traffic is encrypted in transit with TLS.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN01.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN01",
+                "name": "Encrypt Data for Transmission",
+                "description": "FINOS CCC CCC.Core.CN01: Encrypt Data for Transmission. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Functions (2nd gen) and Google APIs are only served over HTTPS/TLS; Google client libraries use TLS for Vision and Storage calls.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "src/gcf/main.py"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "annotate-http-calls-vision",
+      "description": "Sends AnnotateImage requests for the selected features.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-http"
+          },
+          "destination": {
+            "node": "vision-api"
+          }
+        }
+      },
+      "protocol": "HTTPS",
+      "controls": {
+        "encryption-in-transit": {
+          "description": "Traffic is encrypted in transit with TLS.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN01.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN01",
+                "name": "Encrypt Data for Transmission",
+                "description": "FINOS CCC CCC.Core.CN01: Encrypt Data for Transmission. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Functions (2nd gen) and Google APIs are only served over HTTPS/TLS; Google client libraries use TLS for Vision and Storage calls.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "src/gcf/main.py"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "annotate-http-reads-input-bucket",
+      "description": "Lists and reads images (/bucket, and /annotate with a gs:// image).",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-http"
+          },
+          "destination": {
+            "node": "input-bucket"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "annotate-http-reads-annotations-bucket",
+      "description": "Reads stored JSON annotations to return with the image list.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-http"
+          },
+          "destination": {
+            "node": "annotations-bucket"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "input-bucket-emits-events",
+      "description": "GCS service agent publishes object.finalized events (roles/pubsub.publisher).",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "input-bucket"
+          },
+          "destination": {
+            "node": "eventarc-trigger"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "eventarc-invokes-annotate-gcs",
+      "description": "Eventarc invokes the function with a CloudEvent, authenticated as gcf-sa (roles/run.invoker).",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "eventarc-trigger"
+          },
+          "destination": {
+            "node": "annotate-gcs"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "annotate-gcs-reads-input-bucket",
+      "description": "Reads the new image object.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-gcs"
+          },
+          "destination": {
+            "node": "input-bucket"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "annotate-gcs-calls-vision",
+      "description": "Sends AnnotateImage requests for the configured features.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-gcs"
+          },
+          "destination": {
+            "node": "vision-api"
+          }
+        }
+      },
+      "protocol": "HTTPS",
+      "controls": {
+        "encryption-in-transit": {
+          "description": "Traffic is encrypted in transit with TLS.",
+          "requirements": [
+            {
+              "requirement-url": "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN01.requirement.json",
+              "config": {
+                "control-id": "CCC.Core.CN01",
+                "name": "Encrypt Data for Transmission",
+                "description": "FINOS CCC CCC.Core.CN01: Encrypt Data for Transmission. See https://github.com/finos/common-cloud-controls/blob/main/catalogs/core/core/controls.yaml",
+                "catalog": "FINOS Common Cloud Controls",
+                "catalog-version": "v2025.10",
+                "status": "implemented",
+                "implementation": "Cloud Functions (2nd gen) and Google APIs are only served over HTTPS/TLS; Google client libraries use TLS for Vision and Storage calls.",
+                "evidence": [
+                  "infra/modules/cloudfunctions/main.tf",
+                  "src/gcf/main.py"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "annotate-gcs-writes-annotations",
+      "description": "Writes <image>.json with the annotation result.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-gcs"
+          },
+          "destination": {
+            "node": "annotations-bucket"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "code-bucket-builds-annotate-http",
+      "description": "Cloud Build pulls the function source zip at deploy time.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "code-bucket"
+          },
+          "destination": {
+            "node": "annotate-http"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "code-bucket-builds-annotate-gcs",
+      "description": "Cloud Build pulls the function source zip at deploy time.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "code-bucket"
+          },
+          "destination": {
+            "node": "annotate-gcs"
+          }
+        }
+      }
+    },
+    {
+      "unique-id": "annotate-http-logs",
+      "description": "Writes structured logs.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-http"
+          },
+          "destination": {
+            "node": "cloud-logging"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "annotate-gcs-logs",
+      "description": "Writes structured logs.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "annotate-gcs"
+          },
+          "destination": {
+            "node": "cloud-logging"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
+      "unique-id": "gcp-project-deploys",
+      "description": "Resources in the Google Cloud project. infra/ deploys the functions, buckets, trigger and service account; the web app is deployed to Cloud Run with gcloud (see src/frontend/README.md).",
+      "relationship-type": {
+        "deployed-in": {
+          "container": "gcp-project",
+          "nodes": [
+            "web-frontend",
+            "annotate-http",
+            "annotate-gcs",
+            "eventarc-trigger",
+            "input-bucket",
+            "annotations-bucket",
+            "code-bucket",
+            "gcf-service-account",
+            "cloud-logging"
+          ]
+        }
+      }
+    }
+  ],
+  "flows": [
+    {
+      "unique-id": "flow-interactive-annotation",
+      "name": "Interactive image annotation",
+      "description": "A user picks an image in the web app and sees the Vision AI annotations straight away.",
+      "transitions": [
+        {
+          "relationship-unique-id": "web-frontend-calls-annotate-http",
+          "sequence-number": 1,
+          "description": "Web app posts the image or image URL to /annotate."
+        },
+        {
+          "relationship-unique-id": "annotate-http-reads-input-bucket",
+          "sequence-number": 2,
+          "description": "For a gs:// image, the function reads it from the input bucket."
+        },
+        {
+          "relationship-unique-id": "annotate-http-calls-vision",
+          "sequence-number": 3,
+          "description": "Function calls the Vision API and gets the annotations."
+        },
+        {
+          "relationship-unique-id": "web-frontend-calls-annotate-http",
+          "sequence-number": 4,
+          "description": "Annotation JSON is returned to the browser.",
+          "direction": "destination-to-source"
+        }
+      ]
+    },
+    {
+      "unique-id": "flow-batch-annotation",
+      "name": "Batch annotation on upload",
+      "description": "Images dropped into the input bucket are annotated automatically and the results are stored as JSON.",
+      "transitions": [
+        {
+          "relationship-unique-id": "input-bucket-emits-events",
+          "sequence-number": 1,
+          "description": "A new object raises an object.finalized event."
+        },
+        {
+          "relationship-unique-id": "eventarc-invokes-annotate-gcs",
+          "sequence-number": 2,
+          "description": "Eventarc invokes annotate_gcs."
+        },
+        {
+          "relationship-unique-id": "annotate-gcs-reads-input-bucket",
+          "sequence-number": 3,
+          "description": "Function reads the image."
+        },
+        {
+          "relationship-unique-id": "annotate-gcs-calls-vision",
+          "sequence-number": 4,
+          "description": "Function calls the Vision API."
+        },
+        {
+          "relationship-unique-id": "annotate-gcs-writes-annotations",
+          "sequence-number": 5,
+          "description": "Function writes <image>.json to the annotations bucket."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN01.requirement.json": "controls/CCC.Core.CN01.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN02.requirement.json": "controls/CCC.Core.CN02.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN04.requirement.json": "controls/CCC.Core.CN04.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN05.requirement.json": "controls/CCC.Core.CN05.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN06.requirement.json": "controls/CCC.Core.CN06.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.Core.CN15.requirement.json": "controls/CCC.Core.CN15.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.IAM.CN04.requirement.json": "controls/CCC.IAM.CN04.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN02.requirement.json": "controls/CCC.ObjStor.CN02.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN05.requirement.json": "controls/CCC.ObjStor.CN05.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.ObjStor.CN09.requirement.json": "controls/CCC.ObjStor.CN09.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN01.requirement.json": "controls/CCC.SvlsComp.CN01.requirement.json",
+  "https://raw.githubusercontent.com/somloksolutions/terraform-ml-image-annotation-gcf/main/calm/controls/CCC.SvlsComp.CN02.requirement.json": "controls/CCC.SvlsComp.CN02.requirement.json"
+}
